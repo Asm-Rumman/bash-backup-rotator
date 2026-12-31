@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# backup-rotate - checksummed tar.gz backups with daily/weekly retention.
+set -u
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=/dev/null
+for lib in log config checksum archive rotate; do source "$ROOT/lib/$lib.sh"; done
+
+usage() {
+  cat <<'USAGE'
+Usage: backup-rotate [--config FILE] COMMAND ...
+
+Commands:
+  create SRC DEST        make DEST/<prefix>-<timestamp>.tar.gz of folder SRC (+ .sha256)
+  list DEST              list archives, oldest first
+  verify DEST            check every archive against its checksum
+  prune DEST [--dry-run] remove archives outside the retention rules
+  restore ARCHIVE TARGET verify, then extract into TARGET
+  help                   show this text
+
+Settings (environment or config file): KEEP_DAILY (7), KEEP_WEEKLY (4), ARCHIVE_PREFIX (backup)
+USAGE
+}
+
+main() {
+  local config=""
+  if [[ "${1:-}" == "--config" ]]; then
+    [[ $# -ge 2 ]] || die "--config needs a file" 2
+    config="$2"; shift 2
+  fi
+  [[ -n "$config" ]] && load_config "$config"
+  validate_config
+
+  local cmd="${1:-help}"
+  [[ $# -gt 0 ]] && shift
+  case "$cmd" in
+    create)  [[ $# -eq 2 ]] || die "create needs SRC and DEST" 2
+             create_archive "$1" "$2" ;;
+    list)    [[ $# -eq 1 ]] || die "list needs DEST" 2
+             list_archives "$1" | while IFS= read -r f; do basename "$f"; done ;;
+    verify)  [[ $# -eq 1 ]] || die "verify needs DEST" 2
+             verify_all "$1" ;;
+    prune)   [[ $# -ge 1 && $# -le 2 ]] || die "prune needs DEST [--dry-run]" 2
+             if [[ "${2:-}" == "--dry-run" ]]; then prune_archives "$1" dry
+             elif [[ -n "${2:-}" ]]; then die "Unknown option: $2" 2
+             else prune_archives "$1"; fi ;;
+    restore) [[ $# -eq 2 ]] || die "restore needs ARCHIVE and TARGET" 2
+             restore_archive "$1" "$2" && log_info "Restored $1 into $2" ;;
+    help|-h|--help) usage ;;
+    *) usage >&2; die "Unknown command: $cmd" 2 ;;
+  esac
+}
+
+main "$@"
